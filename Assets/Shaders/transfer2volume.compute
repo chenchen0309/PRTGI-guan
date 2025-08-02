@@ -1,0 +1,112 @@
+#pragma kernel Transfer2Volume
+
+#define THIRD_BAND
+
+#ifdef THIRD_BAND
+#define NUM_COEFF 9
+#else
+#define NUM_COEFF 4
+#endif
+
+RWTexture3D<float4> SH_volume0; //Ar
+RWTexture3D<float4> SH_volume1; //Ag
+RWTexture3D<float4> SH_volume2; //Ab
+RWTexture3D<float4> SH_volume3; //Br
+RWTexture3D<float4> SH_volume4; //Bg
+RWTexture3D<float4> SH_volume5; //Bb
+RWTexture3D<float4> SH_volume6; //C 
+
+StructuredBuffer<float4> SH_Ar;
+StructuredBuffer<float4> SH_Ag;
+StructuredBuffer<float4> SH_Ab;
+StructuredBuffer<float4> SH_Br;
+StructuredBuffer<float4> SH_Bg;
+StructuredBuffer<float4> SH_Bb;
+StructuredBuffer<float4> SH_C;
+
+Texture3D<float4> volume_weight0123;
+Texture3D<float4> volume_weight4567;
+
+int3 volume_res;
+int3 probe_res;
+// uniform float3 scene_size;
+
+
+[numthreads(8, 8, 8)]
+void Transfer2Volume(uint3 id : SV_DispatchThreadID) {
+	const int3 volume_ID = int3(id);
+	if (volume_ID.x >= volume_res.x || volume_ID.y >= volume_res.y || volume_ID.z >= volume_res.z)
+		return;
+	const int4 probeID = int4(volume_weight0123[volume_ID]);
+	const float4 weight4567 = volume_weight4567[volume_ID];
+	float3 volume_pos = (volume_ID + float3(0.5, 0.5, 0.5)) / volume_res; //[0.5/volume_res, 1-0.5/volume_res]
+	volume_pos = volume_pos * probe_res - 0.5; //[-0.5, probe_res-0.5]
+
+	const int3 anchor = int3(floor(volume_pos));
+	/*const int3 probe_ID4 = int3((probeID.x%(probe_res.x*probe_res.y))% probe_res.x, (probeID.x % (probe_res.x*probe_res.y)) /probe_res.x,
+		floor(probeID.x/(probe_res.x*probe_res.y)));
+	const int3 probe_ID5 = int3((probeID.y % (probe_res.x*probe_res.y)) % probe_res.x, (probeID.y % (probe_res.x*probe_res.y)) / probe_res.x,
+		floor(probeID.y / (probe_res.x*probe_res.y)));
+	const int3 probe_ID6 = int3((probeID.z % (probe_res.x*probe_res.y)) % probe_res.x, (probeID.z % (probe_res.x*probe_res.y)) / probe_res.x,
+		floor(probeID.z / (probe_res.x*probe_res.y)));
+	const int3 probe_ID7 = int3((probeID.w % (probe_res.x*probe_res.y)) % probe_res.x, (probeID.w % (probe_res.x*probe_res.y)) / probe_res.x,
+		floor(probeID.w / (probe_res.x*probe_res.y)));*/
+	
+
+	const int probe_ID4 = probeID.x;
+	const int probe_ID5 = probeID.y;
+	const int probe_ID6 = probeID.z;
+	const int probe_ID7 = probeID.w;
+
+	SH_volume0[volume_ID] =
+		weight4567[0] * SH_Ar[probe_ID4] +
+		weight4567[1] * SH_Ar[probe_ID5] +
+		weight4567[2] * SH_Ar[probe_ID6] +
+		weight4567[3] * SH_Ar[probe_ID7];
+
+
+	SH_volume1[volume_ID] =
+		
+		weight4567[0] * SH_Ag[probe_ID4] +
+		weight4567[1] * SH_Ag[probe_ID5] +
+		weight4567[2] * SH_Ag[probe_ID6] +
+		weight4567[3] * SH_Ag[probe_ID7];
+
+	SH_volume2[volume_ID] =
+		
+		weight4567[0] * SH_Ab[probe_ID4] +
+		weight4567[1] * SH_Ab[probe_ID5] +
+		weight4567[2] * SH_Ab[probe_ID6] +
+		weight4567[3] * SH_Ab[probe_ID7];
+
+#ifdef THIRD_BAND
+	SH_volume3[volume_ID] =
+		
+		weight4567[0] * SH_Br[probe_ID4] +
+		weight4567[1] * SH_Br[probe_ID5] +
+		weight4567[2] * SH_Br[probe_ID6] +
+		weight4567[3] * SH_Br[probe_ID7];
+
+	SH_volume4[volume_ID] =
+		
+		weight4567[0] * SH_Bg[probe_ID4] +
+		weight4567[1] * SH_Bg[probe_ID5] +
+		weight4567[2] * SH_Bg[probe_ID6] +
+		weight4567[3] * SH_Bg[probe_ID7];
+
+	SH_volume5[volume_ID] =
+	
+		weight4567[0] * SH_Bb[probe_ID4] +
+		weight4567[1] * SH_Bb[probe_ID5] +
+		weight4567[2] * SH_Bb[probe_ID6] +
+		weight4567[3] * SH_Bb[probe_ID7];
+
+	SH_volume6[volume_ID] =
+	
+		weight4567[0] * SH_C[probe_ID4] +
+		weight4567[1] * SH_C[probe_ID5] +
+		weight4567[2] * SH_C[probe_ID6] +
+		weight4567[3] * SH_C[probe_ID7];
+#endif
+
+}

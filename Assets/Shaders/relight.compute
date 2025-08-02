@@ -1,0 +1,97 @@
+#pragma kernel Relight
+
+
+#define  _MAIN_LIGHT_SHADOWS
+#define  _MAIN_LIGHT_SHADOWS_CASCADE
+#define  _SHADOWS_SOFT
+
+
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+#include "colored_wall.hlsl"
+#include "common/paral_shadow.hlsl"
+#include "common/SH.hlsl"
+#include "common/light.hlsl"
+
+float rand(float n){
+    return frac(sin(n) * 43758.5453123);
+}
+static const float PI0 = 3.1415926;
+static const float temp_weight = 0.1;
+StructuredBuffer<float3>primitive_vert;
+RWStructuredBuffer<float4>radiance;
+
+
+ int num_primitive;
+
+ float3 light_intensity;
+ float3 light_position;
+ float3 light_direction;
+ float  light_cutOff;
+
+ float3 ambient_intensity;
+ float3 ambient_position;
+	
+ float3 sky_color;
+ float  sky_intensity;
+ float3 sky_direction;
+	 
+ bool multi_bounce;
+ float atten;
+ float sh_shift;
+
+ RWTexture2D<float4>screenTexture;
+ float4x4 screenPV;
+ float4 screenSize;
+[numthreads(128, 1, 1)]
+void Relight(uint3 id : SV_DispatchThreadID)
+{
+    int primitive_ID = (int)id.x;
+    if (primitive_ID < num_primitive){
+
+		CastLight light;
+		PointLight ambient;
+		ParalLight sky;
+		light.intensity= light_intensity;
+		light.position= light_position;
+		light.direction= light_direction;
+		light.cutOff= light_cutOff;
+
+		 ambient.intensity= ambient_intensity;
+		 ambient.position= ambient_position;
+
+		 sky.color = sky_color;
+		 sky.intensity= sky_intensity;
+		 sky.direction= normalize(sky_direction);
+
+         float3 pos = primitive_vert[3*primitive_ID+0].rgb;
+         float3 N = primitive_vert[3*primitive_ID+1].rgb;
+		 float3 albedo = primitive_vert[3 * primitive_ID + 2].rgb;
+
+		 float4 shadowPos = TransformWorldToShadowCoord(pos);
+		 float shadow = MainLightRealtimeShadow(shadowPos);
+		 // shadow = shadow > 0.01 ? 1.0 : 0.0;
+         float3 rad = albedo * (
+            (shadow) * Eval_ParalLight(sky, N));
+        if(multi_bounce){
+            rad += albedo * atten * SH__Irad0(float4(N,1.0), pos + sh_shift*N) / PI0;
+        }
+
+        rad = temp_weight*rad + (1.0-temp_weight)*radiance[primitive_ID].rgb;
+        radiance[primitive_ID]= float4(rad, shadow);
+
+
+		float4 clipPos=mul(screenPV, float4(pos,1.0));
+		clipPos.xyz /= clipPos.w;
+		float2 coord = clipPos.xy*0.5 + 0.5;
+		uint2 screenPos = (uint2)(coord * screenSize.xy);
+		
+		if (shadow > 0.5) {
+			screenTexture[screenPos] = float4(rad, 1.0);
+		}
+		else {
+			screenTexture[screenPos] = float4(0.0,1.0,0.0, 1.0);
+		}
+		
+    }
+  
+}

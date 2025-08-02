@@ -1,0 +1,180 @@
+#pragma kernel ProjectSH
+#define Thread_Size 128
+
+#define THIRD_BAND
+
+#ifdef THIRD_BAND
+#define NUM_COEFF 9
+#else
+#define NUM_COEFF 4
+#endif
+
+//https://graphics.stanford.edu/papers/ravir_thesis/chapter4.pdf
+struct Transfer
+{
+	float4 sh0;
+	float4 sh1;
+	float4 sh2;
+	//float3 pad;
+};
+StructuredBuffer<float4> radiance;
+StructuredBuffer<Transfer> transfer;
+StructuredBuffer<uint> range_ID;
+//Texture3D probe_range;
+int num_probe;
+int num_group;
+StructuredBuffer<uint2> probe_range_buffer;
+groupshared  float3 surfel_SH[NUM_COEFF][Thread_Size];
+
+
+static const float PI = 3.1415926;
+static const float c1 = 0.429043, c2 = 0.511664, c3 = 0.743125, c4 = 0.886227, c5 = 0.247708;
+RWStructuredBuffer<float4> SH_Ar;
+RWStructuredBuffer<float4> SH_Ag;
+RWStructuredBuffer<float4> SH_Ab;
+RWStructuredBuffer<float4> SH_Br;
+RWStructuredBuffer<float4> SH_Bg;
+RWStructuredBuffer<float4> SH_Bb;
+RWStructuredBuffer<float4> SH_C;
+
+
+
+
+
+[numthreads(Thread_Size, 1, 1)]
+void ProjectSH(
+	uint3 GroupID:SV_GroupID,
+	uint3 localId : SV_GroupThreadID)
+{
+	const int probe_id = GroupID.z*num_group*num_group + GroupID.y*num_group + GroupID.x;
+	if (probe_id > num_probe)return;
+	//const uint3 probe_id = uint3(GroupID);
+	
+	const int thread_ID = int(localId.x);
+	const uint2 range = uint2(probe_range_buffer[probe_id].xy);
+
+	float3 SH0 = float3(0, 0, 0);
+	float3 SH1 = float3(0, 0, 0);
+	float3 SH2 = float3(0, 0, 0);
+	float3 SH3 = float3(0, 0, 0);
+#ifdef THIRD_BAND
+	float3 SH4 = float3(0, 0, 0);
+	float3 SH5 = float3(0, 0, 0);
+	float3 SH6 = float3(0, 0, 0);
+	float3 SH7 = float3(0, 0, 0);
+	float3 SH8 = float3(0, 0, 0);
+#endif
+
+	int i = range.x + thread_ID;
+	//i = range.x;
+	while (i < range.y) {
+		const int ID = int(range_ID[i].x);
+		float3 rad = radiance[ID].rgb;
+		SH0 += transfer[i].sh0.x * rad; // should be consistent with precomputed data
+		SH1 += transfer[i].sh0.y * rad;
+		SH2 += transfer[i].sh0.z * rad;
+		SH3 += transfer[i].sh0.w * rad;
+//#ifdef THIRD_BAND
+		SH4 += transfer[i].sh1.y * rad;
+		SH5 += transfer[i].sh1.y * rad;
+		SH6 += transfer[i].sh1.z * rad;
+		SH7 += transfer[i].sh1.w * rad;
+		SH8 += transfer[i].sh2.x * rad;
+//#endif
+
+
+		//SH0 += transfer[9*i] * rad; // should be consistent with precomputed data
+		//SH1 += transfer[9 * i+1]* rad;
+		//SH2 += transfer[9 * i+2] * rad;
+		//SH3 += transfer[9 * i+3]* rad;
+#ifdef THIRD_BAND
+		//SH4 += transfer[9 * i+4] * rad;
+		//SH5 += transfer[9 * i+5] * rad;
+		//SH6 += transfer[9 * i+6]* rad;
+		//SH7 += transfer[9 * i+7]* rad;
+		//SH8 += transfer[9 * i+8] * rad;
+#endif
+
+		i += Thread_Size;
+	}
+
+	surfel_SH[0][thread_ID] = SH0;
+	surfel_SH[1][thread_ID] = SH1;
+	surfel_SH[2][thread_ID] = SH2;
+	surfel_SH[3][thread_ID] = SH3;
+#ifdef THIRD_BAND
+	surfel_SH[4][thread_ID] = SH4;
+	surfel_SH[5][thread_ID] = SH5;
+	surfel_SH[6][thread_ID] = SH6;
+	surfel_SH[7][thread_ID] = SH7;
+	surfel_SH[8][thread_ID] = SH8;
+#endif
+	GroupMemoryBarrierWithGroupSync();
+	
+
+    for (uint s = Thread_Size/2; s>0; s>>=1) {
+        if (thread_ID < s) {
+            surfel_SH[0][thread_ID] += surfel_SH[0][thread_ID + s];
+            surfel_SH[1][thread_ID] += surfel_SH[1][thread_ID + s];
+            surfel_SH[2][thread_ID] += surfel_SH[2][thread_ID + s];
+            surfel_SH[3][thread_ID] += surfel_SH[3][thread_ID + s];
+#ifdef THIRD_BAND
+            surfel_SH[4][thread_ID] += surfel_SH[4][thread_ID + s];
+            surfel_SH[5][thread_ID] += surfel_SH[5][thread_ID + s];
+            surfel_SH[6][thread_ID] += surfel_SH[6][thread_ID + s];
+            surfel_SH[7][thread_ID] += surfel_SH[7][thread_ID + s];
+            surfel_SH[8][thread_ID] += surfel_SH[8][thread_ID + s];
+#endif
+        }
+		GroupMemoryBarrierWithGroupSync();
+		
+    }
+//
+
+	if (thread_ID == 0) {
+
+		float w = PI / 3.0;
+		//windowing 
+		const float3 L00 = surfel_SH[0][0];
+		const float3 L1n1 = surfel_SH[1][0] * sin(w) / w;
+		const float3 L10 = surfel_SH[2][0] * sin(w) / w;
+		const float3 L1p1 = surfel_SH[3][0] * sin(w) / w;
+#ifdef THIRD_BAND
+		const float3 L2n2 = surfel_SH[4][0] * 3.f / 2 / PI * sin(2.0 * PI / 3.0);
+		const float3 L2n1 = surfel_SH[5][0] * 3.f / 2 / PI * sin(2.0 * PI / 3.0);
+		const float3 L20 = surfel_SH[6][0] * 3.f / 2 / PI * sin(2.0 * PI / 3.0);
+		const float3 L2p1 = surfel_SH[7][0] * 3.f / 2 / PI * sin(2.0 * PI / 3.0);
+		const float3 L2p2 = surfel_SH[8][0] * 3.f / 2 / PI * sin(2.0 * PI / 3.0);
+#endif
+
+		// output
+			// Linear + constant polynomial terms : 2c2 (L11x + L1−1y + L10z) + c4L00 − c5L20
+		const float3 SH_Ax = -2.0*c2*L1p1;
+		const float3 SH_Ay = -2.0*c2*L1n1;
+		const float3 SH_Az = 2.0*c2*L10;
+#ifdef THIRD_BAND
+		const float3 SH_Aw = c4 * L00 - c5 * L20;
+#else
+		const float3 SH_Aw = c4 * L00;
+#endif
+		SH_Ar[probe_id] = float4(SH_Ax.r, SH_Ay.r, SH_Az.r, SH_Aw.r);
+		SH_Ag[probe_id] = float4(SH_Ax.g, SH_Ay.g, SH_Az.g, SH_Aw.g);
+		SH_Ab[probe_id] = float4(SH_Ax.b, SH_Ay.b, SH_Az.b, SH_Aw.b);
+#ifdef THIRD_BAND
+		// 4 of the quadratic polynomials : 2c1 (L2−2xy + L21xz + L2−1yz) +  c3L20z2
+		const float3 SH_Bxy = 2.0*c1*L2n2;
+		const float3 SH_Bxz = -2.0*c1*L2p1;
+		const float3 SH_Byz = 2.0*c1*L2n1;
+		const float3 SH_Bz2 = c3 * L20;
+
+		//xy ,yz,zz,xz
+		SH_Br[probe_id] = float4(SH_Bxy.r, SH_Byz.r, SH_Bz2.r, SH_Bxz.r);
+		SH_Bg[probe_id] = float4(SH_Bxy.g, SH_Byz.g, SH_Bz2.g, SH_Bxz.g);
+		SH_Bb[probe_id] = float4(SH_Bxy.b, SH_Byz.b, SH_Bz2.b, SH_Bxz.b);
+		// Final quadratic polynomial :  c1L22 (x2 - y2)
+		SH_C[probe_id] = float4(c1*L2p2, 1);
+#endif
+
+	}
+}
+
